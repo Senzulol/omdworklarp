@@ -369,4 +369,110 @@ jobs:
                               case MotionEvent.ACTION_UP:
                               case MotionEvent.ACTION_CANCEL:
                                   card.animate().scaleX(1f).scaleY(1f).setDuration(260)
+                                                                            .setInterpolator(new OvershootInterpolator(2f)).start();
+                                  if (!moved && !expanded && e.getAction() == MotionEvent.ACTION_UP) animateTo(true);
+                                  return true;
+                          }
+                          return false;
+                      }
+                  });
+
+                  card.setScaleX(0f); card.setScaleY(0f);
+                  wm.addView(card, lp);
+                  card.animate().scaleX(1f).scaleY(1f).setDuration(520)
+                          .setInterpolator(new OvershootInterpolator(1.8f)).start();
+
+                  pulse = ValueAnimator.ofFloat(0.45f, 1f);
+                  pulse.setDuration(1800);
+                  pulse.setRepeatMode(ValueAnimator.REVERSE);
+                  pulse.setRepeatCount(ValueAnimator.INFINITE);
+                  pulse.addUpdateListener(a -> { card.glow = (float) a.getAnimatedValue(); card.invalidate(); });
+                  pulse.start();
+              }
+
+              private void animateTo(boolean ex) {
+                  if (anim != null) anim.cancel();
+                  DisplayMetrics dm = getResources().getDisplayMetrics();
+                  if (ex) { savedX = lp.x; savedY = lp.y; }
+                  expanded = ex;
+                  final int fx = lp.x, fy = lp.y;
+                  final int tx = ex ? clamp(lp.x, 0, dm.widthPixels - (PW + 2 * PAD)) : savedX;
+                  final int ty = ex ? clamp(lp.y, 0, dm.heightPixels - (PH + 2 * PAD)) : savedY;
+                  final float from = progress, to = ex ? 1f : 0f;
+                  anim = ValueAnimator.ofFloat(from, to);
+                  anim.setDuration(440);
+                  anim.setInterpolator(ex ? new OvershootInterpolator(0.7f) : new PathInterpolator(0.3f, 0f, 0.1f, 1f));
+                  anim.addUpdateListener(a -> {
+                      float p = (float) a.getAnimatedValue();
+                      float f = (to == from) ? 1f : (p - from) / (to - from);
+                      apply(p, fx + (tx - fx) * f, fy + (ty - fy) * f);
+                  });
+                  anim.start();
+              }
+
+              private void apply(float p, float x, float y) {
+                  progress = Math.max(0f, p);
+                  lp.width = (int) (BUB + (PW - BUB) * progress) + 2 * PAD;
+                  lp.height = (int) (BUB + (PH - BUB) * progress) + 2 * PAD;
+                  lp.x = (int) x; lp.y = (int) y;
+                  float a = Math.max(0f, Math.min(1f, (progress - 0.45f) / 0.55f));
+                  panel.setAlpha(a); close.setAlpha(a);
+                  int vis = a > 0f ? View.VISIBLE : View.GONE;
+                  panel.setVisibility(vis); close.setVisibility(vis);
+                  card.p = progress;
+                  card.invalidate();
+                  try { wm.updateViewLayout(card, lp); } catch (Exception e) { }
+              }
+
+              @Override
+              public void onDestroy() {
+                  running = false;
+                  if (pulse != null) pulse.cancel();
+                  if (anim != null) anim.cancel();
+                  if (card != null) {
+                      final View c = card;
+                      final WindowManager w = wm;
+                      c.animate().scaleX(0f).scaleY(0f).setDuration(260).withEndAction(() -> {
+                          try { w.removeView(c); } catch (Exception e) { }
+                      }).start();
+                      card = null;
+                  }
+                  super.onDestroy();
+              }
+
+              @Override
+              public IBinder onBind(Intent intent) { return null; }
+          }
+          EOF
+          python3 - << 'PY'
+          import re
+          p = 'android/app/src/main/AndroidManifest.xml'
+          s = open(p).read()
+          perm = '''<uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW"/>
+              <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
+              <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE"/>
+              <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+              '''
+          svc = '''<service android:name=".OverlayService" android:exported="false" android:foregroundServiceType="specialUse">
+                      <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="floating overlay menu"/>
+                  </service>
+              '''
+          s = s.replace('<application', perm + '<application', 1).replace('</application>', svc + '</application>', 1)
+          open(p, 'w').write(s)
+          p = 'android/app/src/main/res/values/styles.xml'
+          s = open(p).read()
+          s = s.replace('@drawable/splash', '@android:color/black')
+          if 'Theme.SplashScreen' in s:
+              s = re.sub(r'(<style name="AppTheme.NoActionBarLaunch"[^>]*>)', r'\1\n        <item name="windowSplashScreenBackground">#000000</item>', s, count=1)
+          open(p, 'w').write(s)
+          PY
+          npx cap sync android
+          cd android
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: build-${{ github.run_number }}
+          name: Larp App build ${{ github.run_number }}
+          files: app/android/app/build/outputs/apk/debug/app-debug.apk
  
